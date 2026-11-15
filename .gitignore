@@ -1,0 +1,54 @@
+# Local datasets (keep source code in VietNameOCR/model/)
+/dataset/
+/data/
+/datasets/
+/strike/
+/X/
+
+# Model weights and exported checkpoints
+/models/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.h5
+*.hdf5
+*.joblib
+
+# Experiment outputs and training logs
+/outputs/
+/runs/
+/logs/
+/wandb/
+/lightning_logs/
+*.log
+events.out.tfevents.*
+
+# Python environments and generated caches
+/venv/
+/.venv/
+/env/
+/ENV/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Downloaded dataset/model archives
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+
+# Local secrets and OS files
+.env
+.env.*
+!.env.example
+Thumbs.db
+.DS_Store

@@ -1,0 +1,9 @@
+# Install in the existing ballot environment; PyTorch/CUDA is managed separately.
+numpy
+Pillow
+PyYAML
+jiwer
+scikit-learn
+tqdm
+thop
+psutil
