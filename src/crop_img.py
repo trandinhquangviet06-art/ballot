@@ -255,6 +255,42 @@ def grid_lines_robust(table):
         kept.append(lines[-1])
         return kept
 
+    def recover_curved_row_lines(lines, horiz_mask):
+        # Khôi phục vạch kẻ hàng bị cong nhẹ (do giấy phồng/kê trên xấp tài liệu như 48.2.HEIC)
+        # làm khoảng cách nhảy vọt ~2 lần chiều cao 1 hàng chuẩn.
+        if len(lines) < 4:
+            return lines, horiz_mask
+
+        gaps = np.diff(lines)
+        ref_gap = float(np.median(gaps))
+        if ref_gap <= 0 or gaps.max() <= 1.5 * ref_gap:
+            return lines, horiz_mask
+
+        short_h = cv2.morphologyEx(
+            ink,
+            cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (max(25, width // 6), 1)),
+        )
+        short_h = cv2.dilate(short_h, np.ones((3, 1), dtype=np.uint8))
+        short_prof = np.count_nonzero(short_h, axis=1)
+
+        rebuilt = [lines[0]]
+        recovered = False
+        for idx in range(len(lines) - 1):
+            y0, y1 = lines[idx], lines[idx + 1]
+            gap = y1 - y0
+            if 1.75 * ref_gap <= gap <= 2.35 * ref_gap:
+                lo = int(round(y0 + 0.35 * gap))
+                hi = int(round(y1 - 0.35 * gap))
+                if hi > lo and short_prof[lo:hi].max() >= width * 0.65:
+                    rebuilt.append(lo + int(np.argmax(short_prof[lo:hi])))
+                    recovered = True
+            rebuilt.append(y1)
+
+        if recovered:
+            horiz_mask = np.maximum(horiz_mask, short_h)
+        return rebuilt, horiz_mask
+
     xs = centers(
         np.count_nonzero(vertical, axis=0),
         height * 0.45,
@@ -266,9 +302,12 @@ def grid_lines_robust(table):
         width * 0.72,
     )
 
+    ys_clean = remove_split_row_lines(add_edges(ys, height))
+    ys_clean, horizontal = recover_curved_row_lines(ys_clean, horizontal)
+
     return (
         add_edges(xs, width),
-        remove_split_row_lines(add_edges(ys, height)),
+        ys_clean,
         horizontal,
         vertical,
     )
@@ -414,8 +453,17 @@ def find_table(image):
                 ):
                     continue
 
+                # Ưu tiên khung bám sát 4 cạnh viền thật của bảng, tránh viền nhiễu phình rộng ở ngưỡng c=2 làm lệch phối cảnh mất vạch dọc
+                edge_band = max(7, round(min(hs, ws) * 0.015))
+                border_ok = min(
+                    horizontal_profile[:edge_band].max(),
+                    horizontal_profile[hs - edge_band:].max(),
+                    vertical_profile[:edge_band].max(),
+                    vertical_profile[ws - edge_band:].max(),
+                ) >= 0.35
+
                 candidates.append((
-                    area,
+                    (border_ok, area),
                     corners_small,
                     xs_small,
                     ys_small,
@@ -605,6 +653,33 @@ def detect_header_rows(image, corners, ys, columns):
     return 1 if (interior_pixels / roi.size) >= 0.008 else 0
 
 
+def rotate_landscape_upright(image):
+    """Xoay ảnh chụp ngang (w > h) về đúng chiều đứng có mã QR ở góc trên bên trái."""
+    best_img = None
+    best_blobs = -1
+    for rot_code in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+        cand = cv2.rotate(image, rot_code)
+        h, w = cand.shape[:2]
+        tl_gray = cv2.cvtColor(cand[: h // 5, : w // 4], cv2.COLOR_BGR2GRAY)
+        tl_bin = cv2.adaptiveThreshold(
+            tl_gray,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY_INV,
+            41,
+            10,
+        )
+        tl_bin = cv2.morphologyEx(tl_bin, cv2.MORPH_OPEN, np.ones((2, 2), dtype=np.uint8))
+        n_cc, _, stats, _ = cv2.connectedComponentsWithStats(tl_bin)
+        qr_blobs = sum(
+            1 for i in range(1, n_cc) if 8 <= int(stats[i, cv2.CC_STAT_AREA]) <= 2000
+        )
+        if qr_blobs > best_blobs:
+            best_blobs = qr_blobs
+            best_img = cand
+    return best_img
+
+
 def process(
     path,
     output_root,
@@ -615,7 +690,13 @@ def process(
     image = read_image(path)
 
     if corners is None:
-        corners, table, matrix, xs, ys = find_table(image)
+        try:
+            corners, table, matrix, xs, ys = find_table(image)
+        except RuntimeError:
+            if image.shape[1] <= image.shape[0]:
+                raise
+            image = rotate_landscape_upright(image)
+            corners, table, matrix, xs, ys = find_table(image)
 
     else:
         # corners phải là bốn góc của BẢNG, không phải tờ giấy.

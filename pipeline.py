@@ -1244,7 +1244,13 @@ def load_ground_truth_df(ground_truth_path):
     gt_df = gt_df[hang_num.notna()].copy()
     gt_df["hang"] = hang_num[hang_num.notna()].astype(int)
 
-    gt_df["phieu"] = gt_df["phieu"].astype(str).str.strip().str.replace(r"(?i)^img_", "", regex=True)
+    gt_df["phieu"] = (
+        gt_df["phieu"]
+        .astype(str)
+        .str.strip()
+        .str.replace(r"(?i)^img_", "", regex=True)
+        .str.replace(r"^(\d+)\.0+$", r"\1", regex=True)
+    )
     gt_df["gt_name"] = gt_df["gt_name"].apply(norm_text)
     gt_df["gt_strike"] = gt_df["gt_strike"].apply(norm_strike)
     gt_df["gt_final_predict"] = gt_df["gt_final_predict"].apply(norm_vote)
@@ -1269,15 +1275,22 @@ def evaluate_predictions(
     gt_df = load_ground_truth_df(ground_truth_path)
 
     pred_df = pd.read_csv(pred_path, dtype={"phieu": str})
-    pred_df["phieu"] = pred_df["phieu"].str.strip().str.replace(r"(?i)^img_", "", regex=True)
-    pred_df["hang"] = pred_df["hang"].astype(int)
+    pred_df["phieu"] = (
+        pred_df["phieu"]
+        .astype(str)
+        .str.strip()
+        .str.replace(r"(?i)^img_", "", regex=True)
+        .str.replace(r"^(\d+)\.0+$", r"\1", regex=True)
+    )
+    pred_df["hang"] = pd.to_numeric(pred_df["hang"], errors="raise").astype(int)
 
-    if (
-        (gt_df.groupby("phieu")["hang"].min() > 1).any()
-        and not (pred_df.groupby("phieu")["hang"].min() > 1).any()
-    ):
+    gt_continuous = (gt_df.groupby("phieu")["hang"].min() > 1).any()
+    pred_continuous = (pred_df.groupby("phieu")["hang"].min() > 1).any()
+    if gt_continuous and not pred_continuous:
         phieu_dau = pred_df["phieu"].str.split(".").str[0]
         pred_df["hang"] = pred_df.groupby(phieu_dau, sort=False).cumcount() + 1
+    elif not gt_continuous and pred_continuous:
+        pred_df["hang"] = pred_df.groupby("phieu", sort=False).cumcount() + 1
 
     eval_df = pd.merge(gt_df, pred_df, on=["phieu", "hang"], how="inner")
 
@@ -1289,6 +1302,11 @@ def evaluate_predictions(
 
     print("\n" + "=" * 95)
     print(f"ĐÁNH GIÁ TRÊN {n_total} MẪU (Ground Truth: {ground_truth_path.name} | Pred: {pred_path.name})")
+    if n_total != len(gt_df) or n_total != len(pred_df):
+        print(
+            f"[CẢNH BÁO] Số dòng khớp ({n_total}) khác tổng số dòng "
+            f"(Ground Truth: {len(gt_df)} | File dự đoán: {len(pred_df)}) — kiểm tra lại đúng cặp dữ liệu!"
+        )
     print("=" * 95)
 
     # --- 1. CER & WER ---

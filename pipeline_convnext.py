@@ -41,10 +41,10 @@ DEFAULT_OCR_SOURCE_ROOT = BASE_DIR / "VietNameOCR"
 
 # YAML đúng với lần fine-tune OCR.
 DEFAULT_OCR_CONFIG_PATH = BASE_DIR / "config_mobilenet_svtr_ctc.yml"
-DEFAULT_CANDIDATE_PATH = BASE_DIR / "kịch bản 1(gạch tên)" / "kịch bản 1(gạch tên)"/ "candidate_kb1.txt"
+DEFAULT_CANDIDATE_PATH = BASE_DIR / "kịch bản 2(1 cột)" / "kịch bản 2(1 cột)"/ "candidate_1cot.txt"
 
 # Đường dẫn file Ground Truth (.csv hoặc .xlsx, không có header)
-DEFAULT_GROUND_TRUTH_PATH = BASE_DIR / "kịch bản 1(gạch tên)" / "kịch bản 1(gạch tên)" / "ground_truth_kb1.xlsx"
+DEFAULT_GROUND_TRUTH_PATH = BASE_DIR / "kịch bản 2(1 cột)" / "kịch bản 2(1 cột)" / "ground_truth.xlsx"
 
 # True: in nhãn và điểm softmax của từng ô.
 PRINT_EACH_CELL = True
@@ -1281,6 +1281,11 @@ def evaluate_predictions(
 
     print("\n" + "=" * 95)
     print(f"ĐÁNH GIÁ TRÊN {n_total} MẪU (Ground Truth: {ground_truth_path.name} | Pred: {pred_path.name})")
+    if n_total != len(gt_df) or n_total != len(pred_df):
+        print(
+            f"[CẢNH BÁO] Số dòng khớp ({n_total}) khác tổng số dòng "
+            f"(Ground Truth: {len(gt_df)} | File dự đoán: {len(pred_df)}) — kiểm tra lại đúng cặp dữ liệu!"
+        )
     print("=" * 95)
 
     # --- 1. CER & WER ---

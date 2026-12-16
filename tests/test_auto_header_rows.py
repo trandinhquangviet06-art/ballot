@@ -175,6 +175,39 @@ def test_detect_header_rows_real_ballots_if_present():
     assert checked >= 1, "Không tìm thấy ảnh thật nào để kiểm tra"
 
 
+def test_61_2_and_97_2_preserve_three_columns():
+    kb2_dir = (
+        BASE_DIR
+        / "kịch bản 2(1 cột)"
+        / "kịch bản 2(1 cột)"
+        / "phiếu 1 cột"
+    )
+    for fname, exp_rows in [("61.2.heic", 11), ("97.2.heic", 8)]:
+        p = kb2_dir / fname
+        if p.is_file():
+            img = read_image(p)
+            _, _, _, xs, ys = find_table(img)
+            assert len(xs) - 1 == 3, f"{fname}: expected 3 columns, got {len(xs) - 1}"
+            assert len(ys) - 1 == exp_rows, f"{fname}: expected {exp_rows} rows, got {len(ys) - 1}"
+
+
+def test_31_2_rotated_and_48_2_bowed_table():
+    kb2_dir = (
+        BASE_DIR
+        / "kịch bản 2(1 cột)"
+        / "kịch bản 2(1 cột)"
+        / "phiếu 1 cột"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        for fname, exp_rows in [("31.2.HEIC", 3), ("48.2.HEIC", 14)]:
+            p = kb2_dir / fname
+            if p.is_file():
+                summary = process(p, tmp_path / Path(fname).stem)
+                assert summary["columns"] == 3, f"{fname}: expected 3 cols, got {summary['columns']}"
+                assert summary["rows"] == exp_rows, f"{fname}: expected {exp_rows} rows, got {summary['rows']}"
+
+
 if __name__ == "__main__":
     test_default_header_rows_is_none()
     test_detect_header_rows_synthetic_cases()
@@ -182,4 +215,6 @@ if __name__ == "__main__":
     test_light_desk_narrow_margin_and_oob_corners()
     test_explicit_header_rows_override_in_process()
     test_detect_header_rows_real_ballots_if_present()
+    test_61_2_and_97_2_preserve_three_columns()
+    test_31_2_rotated_and_48_2_bowed_table()
     print("ALL TESTS PASSED")
