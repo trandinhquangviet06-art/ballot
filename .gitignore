@@ -1,16 +1,26 @@
-# Local datasets (keep source code in VietNameOCR/model/)
+# Local datasets & raw ballot images (keep source code in VietNameOCR/model/)
 /dataset/
 /data/
 /datasets/
 /strike/
 /X/
+/anh_test/
+/anh_thuc/
+/kịch bản*/
+/kich ban*/
+*.heic
+*.HEIC
+*.heif
+*.HEIF
 
 # Model weights and exported checkpoints
 /models/
+/models_onnx/
 *.pt
 *.pth
 *.ckpt
 *.onnx
+*.onnx.data
 *.safetensors
 *.h5
 *.hdf5
@@ -24,6 +34,9 @@
 /lightning_logs/
 *.log
 events.out.tfevents.*
+predictions_*_fixed.csv
+error_analysis_*.csv
+crop_report.json
 
 # Python environments and generated caches
 /venv/
@@ -46,9 +59,13 @@ __pycache__/
 *.tar.gz
 *.tgz
 
-# Local secrets and OS files
+# Local secrets, IDE configs, and AI planning scratch files
 .env
 .env.*
 !.env.example
+.vscode/
+.idea/
+.superpowers/
+/docs/superpowers/
 Thumbs.db
 .DS_Store

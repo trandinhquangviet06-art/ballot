@@ -1,0 +1,50 @@
+dataset:
+  # Writable location required: trainer builds train_lmdb/valid_lmdb here.
+  data_root: '/kaggle/working/ocr_finetune_2000/'
+  train_annotation: 'train_annotation.txt'
+  valid_annotation: 'val_annotation.txt'
+  # test_annotation.txt is staged alongside these files for separate evaluation.
+  # The current trainer does not read a test_annotation config field.
+
+# Keep EXACTLY the original order and duplicate characters for checkpoint mapping.
+# Deduplicating or reordering this string changes CTC class indices.
+vocab: 'aAàÀảẢãÃáÁạẠăĂằĂằẰẳẲẵẴắẮặẶâÂầẦẩẨẫẪấẤậẬbBcCdDđĐeEèÈẻẺẽẼéÉẹẸêÊềỀểỂễỄếẾệỆfFgGhHiIìÌỉỈĩĨíÍịỊjJkKlLmMnNoOòÒỏỎõÕóÓọỌôÔồỒổỔỗỖốỐộỘơƠờỜởỞỡỠớỚợỢpPqQrRsStTuUùÙủỦũŨúÚụỤưƯừỪửỬữỮứỨựỰvVwWxXyYỳỲỷỶỹỸýÝỵỴzZ0123456789 '
+
+model:
+  name: 'mobilenet_svtr_ctc'
+  backbone: 'mobilenetv3_large'
+  backbone_hidden: 256
+  neck_hidden: 256
+  svtr_depth: 2
+  svtr_heads: 8
+  dropout: 0.1
+  seq_modeling: 'ctc'
+  pretrained: false  # Backbone pretraining flag, NOT an OCR checkpoint loader.
+
+train:
+  batch_size: 32  # 50 updates per epoch with 1600 samples; lower memory than 128.
+  valid_batch_size: 64
+  epochs: 60
+  image_height: 32
+  image_width: 256  # Keep original preprocessing for the existing OCR checkpoint.
+  optimizer: 'adamw'
+  learning_rate: 0.00005  # Conservative starting LR for pretrained OCR weights.
+  weight_decay: 0.0001
+  scheduler: 'cosine'
+  min_lr: 0.000001
+  use_amp: true
+  blank_idx: 0
+  patience: 12  # Trainer monitors full-sequence validation accuracy.
+  save_interval: 5
+
+validation:
+  metrics:
+    - 'full_sequence'
+    - 'per_char'
+
+device: 'cuda'
+num_workers: 2  # Linux/Kaggle; use 0 if your runtime has LMDB worker issues.
+
+logging:
+  log_interval: 10
+  tensorboard: false
