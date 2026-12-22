@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 # ============================================================
 
 BASE_DIR = Path(__file__).parent.parent
-DEFAULT_INPUT_DIR = BASE_DIR / "kịch bản 2(1 cột)" / "kịch bản 2(1 cột)"/ "phiếu 1 cột"
+DEFAULT_INPUT_DIR = BASE_DIR / "kich ban 3" / "kich ban 3 (2 cot)"/ "2 cot"
 DEFAULT_OUTPUT_ROOT = BASE_DIR / "outputs"
 
 # Cắt vào trong mỗi cạnh ô 5 pixel trên ảnh đã nắn ở độ phân giải gốc.
@@ -900,6 +901,7 @@ def run_crop(
     header_rows=HEADER_ROWS,
     inset=INSET,
 ):
+    start_time = time.perf_counter()
     input_dir = Path(input_dir)
     output_dir = Path(output_root) / (
         "img_crop_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -968,12 +970,13 @@ def run_crop(
             json.dumps(report, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-
+    elapsed = time.perf_counter() - start_time
     success_count = sum(item["ok"] for item in report)
 
     print("\n========== KẾT QUẢ ==========")
     print(f"Thành công: {success_count}/{len(paths)}")
     print(f"Số ảnh lỗi: {len(paths) - success_count}")
+    print(f"Tổng thời gian crop: {elapsed:.2f} giây (trung bình {elapsed / max(len(paths), 1):.3f} s/ảnh)")
     print("Output:", output_dir)
 
     return output_dir

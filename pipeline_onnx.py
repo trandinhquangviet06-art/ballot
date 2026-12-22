@@ -50,8 +50,8 @@ DEFAULT_RESNET_META_PATH = DEFAULT_ONNX_DIR / "resnet_meta.json"
 
 DEFAULT_OCR_SOURCE_ROOT = BASE_DIR / "VietNameOCR"
 DEFAULT_OCR_CONFIG_PATH = BASE_DIR / "config_mobilenet_svtr_ctc.yml"
-DEFAULT_CANDIDATE_PATH = BASE_DIR / "kịch bản 2(1 cột)" / "kịch bản 2(1 cột)" / "candidate_1cot.txt"
-DEFAULT_GROUND_TRUTH_PATH = BASE_DIR / "kịch bản 2(1 cột)" / "kịch bản 2(1 cột)" / "ground_truth.xlsx"
+DEFAULT_CANDIDATE_PATH = BASE_DIR / "candidate_2cot.txt"
+DEFAULT_GROUND_TRUTH_PATH = BASE_DIR / "ground_truth.xlsx"
 
 PRINT_EACH_CELL = True
 BATCH_SIZE = 32
@@ -545,6 +545,9 @@ def summarize_x(agree_label, disagree_label):
     if agree_label is None or disagree_label is None:
         return "Thiếu ô để kiểm tra"
 
+    if agree_label == "blank" and disagree_label == "blank":
+        return "Không đồng ý"
+
     has_agree = agree_label == "x_mark"
     has_disagree = disagree_label == "x_mark"
 
@@ -565,6 +568,9 @@ def get_final_predict(row):
         if label in {"blank", "x_cancelled"}:
             return "disagree"
         return ""
+
+    if row["x_dong_y"] == "blank" and row["x_khong_dong_y"] == "blank":
+        return "disagree"
 
     agree = row["x_dong_y"] == "x_mark"
     disagree = row["x_khong_dong_y"] == "x_mark"
