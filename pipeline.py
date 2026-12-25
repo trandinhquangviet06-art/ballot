@@ -16,7 +16,7 @@ import torch
 import torch.nn as nn
 from PIL import Image, ImageOps
 from torchvision import transforms
-from torchvision.models import resnet18
+from torchvision.models import ResNet18_Weights, resnet18
 from tqdm import tqdm
 
 from src.crop_img import DEFAULT_INPUT_DIR, HEADER_ROWS, INSET, run_crop
@@ -62,12 +62,34 @@ BATCH_SIZE = 32
 # 2. MÔ HÌNH RESNET18 (STRIKE & X)
 # ============================================================
 
-class PartialSharingResNet18(nn.Module):
-    def __init__(self, dropout=0.2):
-        super().__init__()
+TASKS = ("strike", "x")
 
-        # Checkpoint chứa đủ trọng số, không tải ImageNet.
-        backbone = resnet18(weights=None)
+
+class TaskSpecificBatchNorm2d(nn.Module):
+    def __init__(self, bn: nn.BatchNorm2d, tasks=TASKS):
+        super().__init__()
+        self.bns = nn.ModuleDict({task: deepcopy(bn) for task in tasks})
+        self.active_task = tasks[0]
+
+    def forward(self, x):
+        return self.bns[self.active_task](x)
+
+
+def replace_bn_with_task_specific(module: nn.Module, tasks=TASKS):
+    for name, child in list(module.named_children()):
+        if isinstance(child, nn.BatchNorm2d):
+            setattr(module, name, TaskSpecificBatchNorm2d(child, tasks=tasks))
+        else:
+            replace_bn_with_task_specific(child, tasks=tasks)
+
+
+class PartialSharingResNet18(nn.Module):
+    def __init__(self, pretrained=False, dropout=0.2, use_task_specific_bn=False):
+        super().__init__()
+        self.use_task_specific_bn = use_task_specific_bn
+
+        weights = ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
+        backbone = resnet18(weights=weights)
 
         self.shared = nn.Sequential(
             backbone.conv1,
@@ -79,22 +101,34 @@ class PartialSharingResNet18(nn.Module):
             backbone.layer3,
         )
 
+        if use_task_specific_bn:
+            replace_bn_with_task_specific(self.shared, tasks=TASKS)
+
         self.strike_tail = deepcopy(backbone.layer4)
         self.x_tail = deepcopy(backbone.layer4)
-
         self.pool = nn.AdaptiveAvgPool2d(1)
 
         self.strike_head = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(512, 2),
         )
-
         self.x_head = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(512, 3),
         )
 
+    def _set_shared_bn_task(self, task):
+        if not self.use_task_specific_bn:
+            return
+        for module in self.shared.modules():
+            if isinstance(module, TaskSpecificBatchNorm2d):
+                module.active_task = task
+
     def forward(self, images, task):
+        if task not in TASKS:
+            raise ValueError(f"Task không hợp lệ: {task}")
+
+        self._set_shared_bn_task(task)
         features = self.shared(images)
 
         if task == "strike":
@@ -102,12 +136,9 @@ class PartialSharingResNet18(nn.Module):
             features = self.pool(features).flatten(1)
             return self.strike_head(features)
 
-        if task == "x":
-            features = self.x_tail(features)
-            features = self.pool(features).flatten(1)
-            return self.x_head(features)
-
-        raise ValueError(f"Task không hợp lệ: {task}")
+        features = self.x_tail(features)
+        features = self.pool(features).flatten(1)
+        return self.x_head(features)
 
 
 # ============================================================
@@ -1640,8 +1671,15 @@ def run_pipeline(
 
     resnet_config = checkpoint["config"]
 
+    use_dsbn = resnet_config.get(
+        "use_task_specific_bn",
+        any(".bns." in k for k in checkpoint["model_state_dict"].keys()),
+    )
+
     model = PartialSharingResNet18(
+        pretrained=False,
         dropout=float(resnet_config.get("dropout", 0.2)),
+        use_task_specific_bn=use_dsbn,
     )
 
     model.load_state_dict(
