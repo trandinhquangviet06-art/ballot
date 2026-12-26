@@ -16,19 +16,40 @@ from pipeline import (
     PartialSharingResNet18
 )
 ONNX_OUT_DIR = BASE_DIR / "models_onnx"
-class ResNetStrikeWrapper(nn.Module):
-    def __init__(self, model: PartialSharingResNet18):
-        super().__init__()
-        self.model = model
-    def forward(self, images: torch.Tensor) -> torch.Tensor:
-        return self.model(images, task="strike")
-class ResNetXWrapper(nn.Module):
+class ResNetMultiTaskWrapper(nn.Module):
     def __init__(self, model: PartialSharingResNet18):
         super().__init__()
         self.model = model
 
-    def forward(self, images: torch.Tensor) -> torch.Tensor:
-        return self.model(images, task="x")
+    def forward(self, images: torch.Tensor):
+        features = self.model.shared(images)
+        strike_features = self.model.pool(self.model.strike_tail(features)).flatten(1)
+        strike_logits = self.model.strike_head(strike_features)
+        x_features = self.model.pool(self.model.x_tail(features)).flatten(1)
+        x_logits = self.model.x_head(x_features)
+        return strike_logits, x_logits
+
+
+def verify_multitask_onnx(
+    onnx_path: Path,
+    resnet_model: PartialSharingResNet18,
+    dummy_strike: torch.Tensor,
+    dummy_x: torch.Tensor,
+):
+    onnx_model = onnx.load(str(onnx_path))
+    onnx.checker.check_model(onnx_model)
+    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    with torch.inference_mode():
+        pt_strike = resnet_model(dummy_strike, task="strike").cpu().numpy()
+        pt_x = resnet_model(dummy_x, task="x").cpu().numpy()
+    ort_strike = session.run(["strike_logits"], {"input": dummy_strike.cpu().numpy()})[0]
+    ort_x = session.run(["x_logits"], {"input": dummy_x.cpu().numpy()})[0]
+    diff_strike = float(np.max(np.abs(pt_strike - ort_strike)))
+    diff_x = float(np.max(np.abs(pt_x - ort_x)))
+    print(
+        f"[OK] {onnx_path.name} | "
+        f"Max diff strike: {diff_strike:.6f} | Max diff x: {diff_x:.6f}"
+    )
 def verify_onnx_output(onnx_path: Path, torch_module: nn.Module, dummy_input: torch.Tensor):
     onnx_model = onnx.load(str(onnx_path))
     onnx.checker.check_model(onnx_model)
@@ -48,7 +69,20 @@ def main():
         weights_only=True,
     )
     resnet_config = checkpoint["config"]
-    resnet_model = PartialSharingResNet18(dropout=float(resnet_config.get("dropout", 0.2)))
+    use_dsbn = resnet_config.get(
+        "use_task_specific_bn",
+        any(".bns." in k for k in checkpoint["model_state_dict"].keys()),
+    )
+    if use_dsbn:
+        raise ValueError(
+            "Checkpoint đang bật TaskSpecificBatchNorm2d (DSBN); không thể gộp chung "
+            "1 nhánh shared trong resnet18_multitask_fp32.onnx."
+        )
+    resnet_model = PartialSharingResNet18(
+        pretrained=False,
+        dropout=float(resnet_config.get("dropout", 0.2)),
+        use_task_specific_bn=False,
+    )
     resnet_model.load_state_dict(checkpoint["model_state_dict"], strict=True)
     resnet_model.to(device).eval()
     image_size = resnet_config["image_size"]
@@ -64,37 +98,34 @@ def main():
     )
     h_s, w_s = int(image_size["strike"][0]), int(image_size["strike"][1])
     h_x, w_x = int(image_size["x"][0]), int(image_size["x"][1])
-    strike_wrapper = ResNetStrikeWrapper(resnet_model).eval()
-    dummy_strike = torch.randn(1, 3, h_s, w_s, device=device)
-    strike_onnx_path = ONNX_OUT_DIR / "resnet_strike_final.onnx"
+    mt_wrapper = ResNetMultiTaskWrapper(resnet_model).eval()
+    dummy_mt = torch.randn(2, 3, h_x, w_x, device=device)
+    mt_onnx_path = ONNX_OUT_DIR / "resnet18_multitask_fp32.onnx"
+    stale_mt_data = ONNX_OUT_DIR / "resnet18_multitask_fp32.onnx.data"
+    if stale_mt_data.is_file():
+        stale_mt_data.unlink()
     torch.onnx.export(
-        strike_wrapper,
-        dummy_strike,
-        str(strike_onnx_path),
+        mt_wrapper,
+        dummy_mt,
+        str(mt_onnx_path),
         export_params=True,
-        opset_version=18,
+        opset_version=17,
         do_constant_folding=True,
         input_names=["input"],
-        output_names=["logits"],
-        dynamic_axes={"input": {0: "batch_size"}, "logits": {0: "batch_size"}},
+        output_names=["strike_logits", "x_logits"],
+        dynamic_axes={
+            "input": {0: "batch_size", 2: "height", 3: "width"},
+            "strike_logits": {0: "batch_size"},
+            "x_logits": {0: "batch_size"},
+        },
+        dynamo=False,
     )
-    verify_onnx_output(strike_onnx_path, strike_wrapper, dummy_strike)
-    x_wrapper = ResNetXWrapper(resnet_model).eval()
-    dummy_x = torch.randn(1, 3, h_x, w_x, device=device)
-    x_onnx_path = ONNX_OUT_DIR / "resnet_x_final.onnx"
-
-    torch.onnx.export(
-        x_wrapper,
-        dummy_x,
-        str(x_onnx_path),
-        export_params=True,
-        opset_version=18,
-        do_constant_folding=True,
-        input_names=["input"],
-        output_names=["logits"],
-        dynamic_axes={"input": {0: "batch_size"}, "logits": {0: "batch_size"}},
+    verify_multitask_onnx(
+        mt_onnx_path,
+        resnet_model,
+        torch.randn(2, 3, h_s, w_s, device=device),
+        torch.randn(2, 3, h_x, w_x, device=device),
     )
-    verify_onnx_output(x_onnx_path, x_wrapper, dummy_x)
     ocr_source_str = str(DEFAULT_OCR_SOURCE_ROOT.resolve())
     if ocr_source_str not in sys.path:
         sys.path.insert(0, ocr_source_str)
@@ -127,8 +158,11 @@ def main():
     try:
         from onnxruntime.quantization import QuantType, quantize_dynamic
 
-        for src_path in (strike_onnx_path, x_onnx_path, ocr_onnx_path):
-            int8_path = src_path.with_name(f"{src_path.stem}_int8.onnx")
+        quantize_pairs = (
+            (mt_onnx_path, ONNX_OUT_DIR / "resnet18_multitask_int8.onnx"),
+            (ocr_onnx_path, ONNX_OUT_DIR / "vietnameocr_int8.onnx"),
+        )
+        for src_path, int8_path in quantize_pairs:
             quantize_dynamic(
                 model_input=str(src_path),
                 model_output=str(int8_path),

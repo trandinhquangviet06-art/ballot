@@ -32,7 +32,7 @@ if hasattr(sys.stdout, "reconfigure"):
 # ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
-STRIKE_CONFIDENCE_THRESHOLD = 0.995
+STRIKE_CONFIDENCE_THRESHOLD = 0.9999
 DEFAULT_DATA_ROOT = None
 DEFAULT_OUTPUT_DIR = BASE_DIR / "outputs"
 

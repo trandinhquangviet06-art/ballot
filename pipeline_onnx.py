@@ -30,21 +30,12 @@ if hasattr(sys.stdout, "reconfigure"):
 # ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
-STRIKE_CONFIDENCE_THRESHOLD = 0.99999
+STRIKE_CONFIDENCE_THRESHOLD = 0.9999
 DEFAULT_DATA_ROOT = None
 DEFAULT_OUTPUT_DIR = BASE_DIR / "outputs"
 
 DEFAULT_ONNX_DIR = BASE_DIR / "models_onnx"
-DEFAULT_STRIKE_ONNX = (
-    DEFAULT_ONNX_DIR / "resnet_strike_final.onnx"
-    if (DEFAULT_ONNX_DIR / "resnet_strike_final.onnx").is_file()
-    else DEFAULT_ONNX_DIR / "resnet_strike.onnx"
-)
-DEFAULT_X_ONNX = (
-    DEFAULT_ONNX_DIR / "resnet_x_final.onnx"
-    if (DEFAULT_ONNX_DIR / "resnet_x_final.onnx").is_file()
-    else DEFAULT_ONNX_DIR / "resnet_x.onnx"
-)
+DEFAULT_MULTITASK_ONNX = DEFAULT_ONNX_DIR / "resnet18_multitask_fp32.onnx"
 DEFAULT_OCR_ONNX = DEFAULT_ONNX_DIR / "vietnameocr.onnx"
 DEFAULT_RESNET_META_PATH = DEFAULT_ONNX_DIR / "resnet_meta.json"
 
@@ -249,6 +240,12 @@ def cell_key(cell):
     )
 
 
+TASK_OUTPUT_NAME = {
+    "strike": "strike_logits",
+    "x": "x_logits",
+}
+
+
 def predict_resnet_onnx(
     session: ort.InferenceSession,
     cell_list,
@@ -260,8 +257,12 @@ def predict_resnet_onnx(
     batch_size=BATCH_SIZE,
     print_each_cell=PRINT_EACH_CELL,
 ):
+    if task not in TASK_OUTPUT_NAME:
+        raise ValueError(f"task phải là 'strike' hoặc 'x', nhận: {task}")
+
     predictions = {}
     input_name = session.get_inputs()[0].name
+    output_name = TASK_OUTPUT_NAME[task]
 
     for start in tqdm(
         range(0, len(cell_list), batch_size),
@@ -280,7 +281,8 @@ def predict_resnet_onnx(
             for cell in batch_cells
         ], axis=0)
 
-        logits = session.run(None, {input_name: inputs})[0]
+        # Chỉ định rõ tên đầu ra để ONNX Runtime chỉ thực thi đúng nhánh cần thiết
+        logits = session.run([output_name], {input_name: inputs})[0]
 
         expected_shape = (
             len(batch_cells),
@@ -1335,8 +1337,7 @@ def evaluate_predictions(pred_path, ground_truth_path, output_dir, timing_dict=N
 def run_pipeline(
     input_dir=DEFAULT_INPUT_DIR,
     data_root=DEFAULT_DATA_ROOT,
-    strike_onnx_path=DEFAULT_STRIKE_ONNX,
-    x_onnx_path=DEFAULT_X_ONNX,
+    multitask_onnx_path=DEFAULT_MULTITASK_ONNX,
     ocr_onnx_path=DEFAULT_OCR_ONNX,
     resnet_meta_path=DEFAULT_RESNET_META_PATH,
     ocr_source_root=DEFAULT_OCR_SOURCE_ROOT,
@@ -1365,16 +1366,14 @@ def run_pipeline(
 
     infer_start = time.perf_counter()
 
-    strike_onnx_path = Path(strike_onnx_path)
-    x_onnx_path = Path(x_onnx_path)
+    multitask_onnx_path = Path(multitask_onnx_path)
     ocr_onnx_path = Path(ocr_onnx_path)
     resnet_meta_path = Path(resnet_meta_path)
     ocr_source_root = Path(ocr_source_root)
     ocr_config_path = Path(ocr_config_path)
 
     for path in (
-        strike_onnx_path,
-        x_onnx_path,
+        multitask_onnx_path,
         ocr_onnx_path,
         resnet_meta_path,
         ocr_config_path,
@@ -1412,10 +1411,9 @@ def run_pipeline(
     mean_arr = np.array(meta["mean"], dtype=np.float32).reshape(1, 1, 3)
     std_arr = np.array(meta["std"], dtype=np.float32).reshape(1, 1, 3)
 
-    sess_strike = create_ort_session(strike_onnx_path)
-    sess_x = create_ort_session(x_onnx_path)
+    mt_sess = create_ort_session(multitask_onnx_path)
 
-    print("Đã load ONNX ResNet18:", strike_onnx_path.name, "&", x_onnx_path.name)
+    print("Đã load ONNX Multi-Task ResNet18:", multitask_onnx_path.name)
     print("Mapping:", class_to_idx)
     print("Input H × W:", image_size)
 
@@ -1425,7 +1423,7 @@ def run_pipeline(
     # 4. Predict Strike, X và OCR bằng ONNX Runtime
     t0 = time.perf_counter()
     x_predictions = predict_resnet_onnx(
-        session=sess_x,
+        session=mt_sess,
         cell_list=mark_cells,
         task="x",
         idx_to_class=idx_to_class,
@@ -1439,7 +1437,7 @@ def run_pipeline(
 
     t0 = time.perf_counter()
     strike_predictions = predict_resnet_onnx(
-        session=sess_strike,
+        session=mt_sess,
         cell_list=name_cells,
         task="strike",
         idx_to_class=idx_to_class,
@@ -1520,8 +1518,7 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline ONNX chạy trên Windows & Raspberry Pi 4.")
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR)
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
-    parser.add_argument("--strike-onnx", type=Path, default=DEFAULT_STRIKE_ONNX)
-    parser.add_argument("--x-onnx", type=Path, default=DEFAULT_X_ONNX)
+    parser.add_argument("--multitask-onnx", type=Path, default=DEFAULT_MULTITASK_ONNX)
     parser.add_argument("--ocr-onnx", type=Path, default=DEFAULT_OCR_ONNX)
     parser.add_argument("--resnet-meta", type=Path, default=DEFAULT_RESNET_META_PATH)
     parser.add_argument("--ocr-source-root", type=Path, default=DEFAULT_OCR_SOURCE_ROOT)
@@ -1551,8 +1548,7 @@ def main():
     run_pipeline(
         input_dir=args.input_dir,
         data_root=args.data_root,
-        strike_onnx_path=args.strike_onnx,
-        x_onnx_path=args.x_onnx,
+        multitask_onnx_path=args.multitask_onnx,
         ocr_onnx_path=args.ocr_onnx,
         resnet_meta_path=args.resnet_meta,
         ocr_source_root=args.ocr_source_root,
