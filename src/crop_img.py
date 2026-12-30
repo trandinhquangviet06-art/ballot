@@ -22,7 +22,7 @@ if hasattr(sys.stdout, "reconfigure"):
 # ============================================================
 
 BASE_DIR = Path(__file__).parent.parent
-DEFAULT_INPUT_DIR = BASE_DIR / "kich ban 3" / "kich ban 3 (2 cot)"/ "2 cot"
+DEFAULT_INPUT_DIR = BASE_DIR / "kịch bản 2(1 cột)"/"kịch bản 2(1 cột)"/"phiếu 1 cột"
 DEFAULT_OUTPUT_ROOT = BASE_DIR / "outputs"
 
 # Cắt vào trong mỗi cạnh ô 5 pixel trên ảnh đã nắn ở độ phân giải gốc.

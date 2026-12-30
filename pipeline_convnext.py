@@ -112,7 +112,7 @@ def open_rgb(image_or_path):
     raise TypeError("Đầu vào phải là đường dẫn hoặc ảnh PIL.")
 
 
-def preprocess_image(image_or_path, task, image_size, normalize_tensor, device=None):
+def preprocess_image(image_or_path, task, image_size, normalize_tensor, device=None, border_trim_px=0):
     """
     ConvNeXt: letterbox trắng, căn giữa, Normalize.
     Trả về [1, 3, H, W].
@@ -121,6 +121,12 @@ def preprocess_image(image_or_path, task, image_size, normalize_tensor, device=N
         raise ValueError("task phải là 'strike' hoặc 'x'.")
 
     image = open_rgb(image_or_path)
+
+    if border_trim_px > 0:
+        w, h = image.size
+        pad = min(int(border_trim_px), max(0, (w - 8) // 2), max(0, (h - 8) // 2))
+        if pad > 0:
+            image = image.crop((pad, pad, w - pad, h - pad))
 
     target_h, target_w = image_size[task]
     src_w, src_h = image.size
@@ -225,9 +231,16 @@ def predict_convnext(
     backbone_label="ConvNeXt",
     batch_size=BATCH_SIZE,
     print_each_cell=PRINT_EACH_CELL,
+    strike_threshold=None,
+    border_trim_px=0,
 ):
     predictions = {}
     model.eval()
+    threshold = (
+        STRIKE_CONFIDENCE_THRESHOLD
+        if strike_threshold is None
+        else strike_threshold
+    )
 
     model_device = next(model.parameters()).device
 
@@ -243,6 +256,7 @@ def predict_convnext(
                 task=task,
                 image_size=image_size,
                 normalize_tensor=normalize_tensor,
+                border_trim_px=border_trim_px,
             )
             for cell in batch_cells
         ], dim=0).to(model_device)
@@ -279,7 +293,7 @@ def predict_convnext(
             if task == "strike":
                 label = (
                     "strike"
-                    if probs["strike"] >= STRIKE_CONFIDENCE_THRESHOLD
+                    if probs["strike"] >= threshold
                     else "normal"
                 )
             else:
@@ -1255,6 +1269,7 @@ def evaluate_predictions(
     timing_dict=None,
     complexity_rows=None,
     backbone_label="ConvNeXt",
+    error_prefix="error_analysis_convnext",
 ):
     ground_truth_path = Path(ground_truth_path)
     pred_path = Path(pred_path)
@@ -1443,8 +1458,8 @@ def evaluate_predictions(
         n_sheets = max(eval_df["phieu"].nunique(), 1)
 
         t_crop = timing_dict.get("crop_sec", 0.0)
-        t_strike = timing_dict.get("convnext_strike_sec", 0.0)
-        t_x = timing_dict.get("convnext_x_sec", 0.0)
+        t_strike = timing_dict.get("strike_sec", timing_dict.get("convnext_strike_sec", 0.0))
+        t_x = timing_dict.get("x_sec", timing_dict.get("convnext_x_sec", 0.0))
         t_ocr = timing_dict.get("ocr_sec", 0.0)
         t_post = timing_dict.get("postprocess_sec", 0.0)
         t_all = timing_dict.get("total_pipeline_sec", 0.0)
@@ -1515,7 +1530,7 @@ def evaluate_predictions(
             )
 
     # --- 7. XUẤT FILE CÁC DÒNG SAI ---
-    error_out = output_dir / f"error_analysis_convnext_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.csv"
+    error_out = output_dir / f"{error_prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.csv"
     clean_error_df.to_csv(error_out, index=False, encoding="utf-8-sig")
     print(f"\nĐã lưu {len(clean_error_df)} hàng dự đoán sai tại: {error_out}")
 
